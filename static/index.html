@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI Rubik's Cube Solver (Custom Engine)</title>
+    <script src="./config.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
 
     <!-- Reliable Three.js CDN -->
@@ -501,11 +502,13 @@
             inferenceLog.innerHTML = '';
 
             try {
-                const response = await fetch("/solve", {
+                const apiBase = (window.RUBIKS_API_BASE_URL || "").replace(/\/$/, "");
+                const response = await fetch(`${apiBase}/solve`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ scramble_alg: currentScrambleAlg })
                 });
+                if (!response.ok) throw new Error(`Solver API returned HTTP ${response.status}`);
                 const data = await response.json();
 
                 if (data.status === "success") {
