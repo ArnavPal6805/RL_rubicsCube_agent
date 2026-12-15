@@ -1,2 +1,6 @@
-// Render's Blueprint service URL. Update this if you rename the Render service.
-window.RUBIKS_API_BASE_URL = "https://rl-rubicscube-agent.onrender.com";
+// Where the solver API lives.
+// - Served by FastAPI (local dev, or the Render service itself): same origin.
+// - Served from GitHub Pages: the Render service. Update if you rename it.
+window.RUBIKS_API_BASE_URL = location.hostname.endsWith("github.io")
+    ? "https://rl-rubicscube-agent.onrender.com"
+    : "";

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Rubik's Cube Solver (Custom Engine)</title>
+    <title>RL Rubik's Cube Agent</title>
     <script src="./config.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
 
@@ -223,7 +223,7 @@
         <div class="lg:col-span-2 space-y-6">
             <div class="boot-in">
                 <h1 class="text-3xl font-display font-800 text-[var(--cyan)]" style="text-shadow: 0 0 18px rgba(255,51,71,0.35);">AI RUBIK'S CUBE SOLVER</h1>
-                <p class="label-tag mt-2">CUSTOM THREE.JS ENGINE // PYTORCH CFOP AGENT</p>
+                <p class="label-tag mt-2">DEEP APPROXIMATE VALUE ITERATION // LEARNED COST-TO-GO + WEIGHTED A* SEARCH</p>
             </div>
 
             <!-- Custom 3D Cube Visualizer -->
@@ -237,10 +237,18 @@
             </div>
 
             <!-- Action Buttons -->
-            <div class="flex space-x-4">
+            <div class="flex space-x-4 items-stretch">
+                <select id="scramble-length" class="field-tech px-2 text-sm" title="Scramble length">
+                    <option value="5">5 MOVES</option>
+                    <option value="10">10 MOVES</option>
+                    <option value="15">15 MOVES</option>
+                    <option value="20" selected>20 MOVES</option>
+                    <option value="25">25 MOVES</option>
+                </select>
                 <button id="btn-shuffle" class="btn-tech amber flex-1">
                     ⟲ RANDOM SCRAMBLE
                 </button>
+                <button id="btn-reset" class="btn-ghost">RESET</button>
                 <button id="btn-solve" class="btn-tech flex-1" disabled>
                     ▶ AI SOLVE
                 </button>
@@ -251,17 +259,23 @@
                 <span class="label-tag block mb-3 text-center">MANUAL TURN CONTROLS</span>
                 <div class="grid grid-cols-6 gap-2 text-center">
                     <button class="move-btn py-2 text-sm" data-move="R">R</button>
-                    <button class="move-btn py-2 text-sm" data-move="R'">R'</button>
                     <button class="move-btn py-2 text-sm" data-move="L">L</button>
-                    <button class="move-btn py-2 text-sm" data-move="L'">L'</button>
                     <button class="move-btn py-2 text-sm" data-move="U">U</button>
-                    <button class="move-btn py-2 text-sm" data-move="U'">U'</button>
                     <button class="move-btn py-2 text-sm" data-move="D">D</button>
-                    <button class="move-btn py-2 text-sm" data-move="D'">D'</button>
                     <button class="move-btn py-2 text-sm" data-move="F">F</button>
-                    <button class="move-btn py-2 text-sm" data-move="F'">F'</button>
                     <button class="move-btn py-2 text-sm" data-move="B">B</button>
+                    <button class="move-btn py-2 text-sm" data-move="R'">R'</button>
+                    <button class="move-btn py-2 text-sm" data-move="L'">L'</button>
+                    <button class="move-btn py-2 text-sm" data-move="U'">U'</button>
+                    <button class="move-btn py-2 text-sm" data-move="D'">D'</button>
+                    <button class="move-btn py-2 text-sm" data-move="F'">F'</button>
                     <button class="move-btn py-2 text-sm" data-move="B'">B'</button>
+                    <button class="move-btn py-2 text-sm" data-move="R2">R2</button>
+                    <button class="move-btn py-2 text-sm" data-move="L2">L2</button>
+                    <button class="move-btn py-2 text-sm" data-move="U2">U2</button>
+                    <button class="move-btn py-2 text-sm" data-move="D2">D2</button>
+                    <button class="move-btn py-2 text-sm" data-move="F2">F2</button>
+                    <button class="move-btn py-2 text-sm" data-move="B2">B2</button>
                 </div>
             </div>
 
@@ -269,7 +283,7 @@
             <div class="hud-panel">
                 <label for="custom-scramble" class="label-tag block mb-2">TEST CUSTOM SCRAMBLE</label>
                 <div class="flex space-x-2">
-                    <input type="text" id="custom-scramble" class="field-tech flex-1 p-2 text-sm" placeholder="e.g., R U L' B'">
+                    <input type="text" id="custom-scramble" class="field-tech flex-1 p-2 text-sm" placeholder="e.g., R U2 L' B">
                     <button id="btn-load-custom" class="btn-ghost">
                         APPLY
                     </button>
@@ -288,12 +302,17 @@
                 </div>
 
                 <div class="mb-4">
-                    <span class="label-tag block mb-1">SCRAMBLE STRING</span>
+                    <span class="label-tag block mb-1">MOVES APPLIED SINCE SOLVED</span>
                     <div id="scramble-display" class="bg-[var(--void)] border border-[var(--line)] p-2 text-xs text-[var(--ink-dim)] break-words min-h-[40px]">None</div>
                 </div>
 
+                <div class="mb-4">
+                    <span class="label-tag block mb-1">SEARCH STATS</span>
+                    <div id="solve-stats" class="bg-[var(--void)] border border-[var(--line)] p-2 text-xs text-[var(--ink-dim)] min-h-[40px] whitespace-pre-line">—</div>
+                </div>
+
                 <div>
-                    <span class="label-tag block mb-2">LIVE INFERENCE LOG</span>
+                    <span class="label-tag block mb-2">AGENT SOLUTION // J(s) = PREDICTED MOVES TO SOLVE</span>
                     <div id="inference-log" class="bg-[var(--void)] p-3 text-xs h-64 overflow-y-auto space-y-2 border border-[var(--line)]">
                         <div class="text-[var(--ink-dim)]">Waiting for inference...</div>
                     </div>
@@ -370,6 +389,9 @@
 
         let isAnimating = false;
 
+        // Rotate one face layer. A clockwise turn (looking at that face) is a -90deg
+        // rotation about the face's outward normal, so R/U/F turn about +x/+y/+z and
+        // L/D/B (whose normals point the negative way) get the opposite sign.
         function rotateFace(moveStr, durationMs = 250) {
             return new Promise((resolve) => {
                 if (isAnimating) {
@@ -382,48 +404,43 @@
                 const isPrime = moveStr.includes("'");
                 const isDouble = moveStr.includes("2");
 
-                let axis = new THREE.Vector3();
-                let angle = (Math.PI / 2) * (isPrime ? 1 : -1) * (isDouble ? 2 : 1);
+                const axis = new THREE.Vector3();
+                let angle = -(Math.PI / 2) * (isPrime ? -1 : 1) * (isDouble ? 2 : 1);
                 let condition = () => false;
 
-                if (face === 'R') { axis.set(1, 0, 0); condition = m => Math.round(m.position.x) === 1; angle *= -1; }
-                else if (face === 'L') { axis.set(1, 0, 0); condition = m => Math.round(m.position.x) === -1; angle *= 1; }
-                else if (face === 'U') { axis.set(0, 1, 0); condition = m => Math.round(m.position.y) === 1; angle *= -1; }
-                else if (face === 'D') { axis.set(0, 1, 0); condition = m => Math.round(m.position.y) === -1; angle *= 1; }
-                else if (face === 'F') { axis.set(0, 0, 1); condition = m => Math.round(m.position.z) === 1; angle *= -1; }
-                else if (face === 'B') { axis.set(0, 0, 1); condition = m => Math.round(m.position.z) === -1; angle *= 1; }
+                if (face === 'R') { axis.set(1, 0, 0); condition = m => Math.round(m.position.x) === 1; }
+                else if (face === 'L') { axis.set(1, 0, 0); condition = m => Math.round(m.position.x) === -1; angle *= -1; }
+                else if (face === 'U') { axis.set(0, 1, 0); condition = m => Math.round(m.position.y) === 1; }
+                else if (face === 'D') { axis.set(0, 1, 0); condition = m => Math.round(m.position.y) === -1; angle *= -1; }
+                else if (face === 'F') { axis.set(0, 0, 1); condition = m => Math.round(m.position.z) === 1; }
+                else if (face === 'B') { axis.set(0, 0, 1); condition = m => Math.round(m.position.z) === -1; angle *= -1; }
 
                 const activeCubies = cubies.filter(condition);
                 activeCubies.forEach(m => pivot.attach(m));
 
-                const startAngle = 0;
                 let startTime = null;
 
                 function animateStep(time) {
                     if (!startTime) startTime = time;
-                    const elapsed = time - startTime;
-                    const progress = Math.min(elapsed / durationMs, 1.0);
-
+                    const progress = Math.min((time - startTime) / durationMs, 1.0);
                     const ease = progress < 0.5 ? 2 * progress * progress : -1 + (4 - 2 * progress) * progress;
-                    pivot.setRotationFromAxisAngle(axis, startAngle + angle * ease);
+                    pivot.setRotationFromAxisAngle(axis, angle * ease);
 
                     if (progress < 1.0) {
                         requestAnimationFrame(animateStep);
                     } else {
-                        pivot.setRotationFromAxisAngle(axis, startAngle + angle);
+                        pivot.setRotationFromAxisAngle(axis, angle);
                         pivot.updateMatrixWorld();
 
                         activeCubies.forEach(m => {
                             scene.attach(m);
-                            m.position.x = Math.round(m.position.x);
-                            m.position.y = Math.round(m.position.y);
-                            m.position.z = Math.round(m.position.z);
-
-                            m.quaternion.x = Math.round(m.quaternion.x * 1000) / 1000;
-                            m.quaternion.y = Math.round(m.quaternion.y * 1000) / 1000;
-                            m.quaternion.z = Math.round(m.quaternion.z * 1000) / 1000;
-                            m.quaternion.w = Math.round(m.quaternion.w * 1000) / 1000;
-                            m.quaternion.normalize();
+                            m.position.set(Math.round(m.position.x), Math.round(m.position.y), Math.round(m.position.z));
+                            m.quaternion.set(
+                                Math.round(m.quaternion.x * 1000) / 1000,
+                                Math.round(m.quaternion.y * 1000) / 1000,
+                                Math.round(m.quaternion.z * 1000) / 1000,
+                                Math.round(m.quaternion.w * 1000) / 1000
+                            ).normalize();
                         });
 
                         pivot.rotation.set(0, 0, 0);
@@ -435,107 +452,172 @@
             });
         }
 
-        async function executeSequence(scrambleStr, speed = 120) {
-            if(!scrambleStr) return;
-            const moves = scrambleStr.trim().split(/\s+/);
-            for (let move of moves) {
-                if(move) await rotateFace(move, speed);
-            }
-        }
+        const VALID_MOVES = ["U", "U'", "U2", "D", "D'", "D2", "F", "F'", "F2", "B", "B'", "B2", "L", "L'", "L2", "R", "R'", "R2"];
 
-        let currentScrambleAlg = "";
+        // Every move applied since the cube was last solved. This is the exact state the
+        // agent is asked to solve, whether it came from a scramble or manual turns.
+        let history = [];
+        let busy = false;
+
         const btnSolve = document.getElementById("btn-solve");
         const btnShuffle = document.getElementById("btn-shuffle");
+        const btnReset = document.getElementById("btn-reset");
+        const btnCustom = document.getElementById("btn-load-custom");
         const agentStatus = document.getElementById("agent-status");
         const inferenceLog = document.getElementById("inference-log");
         const scrambleDisplay = document.getElementById("scramble-display");
+        const solveStats = document.getElementById("solve-stats");
+        const apiBase = (window.RUBIKS_API_BASE_URL || "").replace(/\/$/, "");
+
+        const STATUS_COLORS = { green: "var(--green)", amber: "var(--amber)", cyan: "var(--cyan)", magenta: "var(--magenta)" };
+        function setStatus(text, color = "green") {
+            agentStatus.innerHTML = `<span class="status-dot"></span>${text}`;
+            agentStatus.className = "text-sm font-mono";
+            agentStatus.style.color = STATUS_COLORS[color];
+        }
+
+        function setBusy(value) {
+            busy = value;
+            document.querySelectorAll("button, select, input").forEach(el => el.disabled = value);
+            if (!value) btnSolve.disabled = history.length === 0;
+        }
+
+        function renderHistory() {
+            scrambleDisplay.innerText = history.length ? history.join(" ") : "None (cube is solved)";
+        }
+
+        function clearLog(msg = "Waiting for inference...") {
+            inferenceLog.innerHTML = `<div class="text-[var(--ink-dim)]">${msg}</div>`;
+        }
+
+        function parseMoves(str) {
+            const tokens = str.replace(/[’`]/g, "'").replace(/,/g, " ").trim().split(/\s+/).filter(Boolean);
+            const bad = tokens.filter(t => !VALID_MOVES.includes(t));
+            if (bad.length) throw new Error(`Unsupported move(s): ${bad.join(", ")}`);
+            return tokens;
+        }
+
+        async function applyMoves(moves, speed) {
+            for (const move of moves) {
+                await rotateFace(move, speed);
+                history.push(move);
+                renderHistory();
+            }
+        }
+
+        function resetCube() {
+            createCube();
+            history = [];
+            renderHistory();
+            clearLog();
+            solveStats.innerText = "—";
+            setStatus("SOLVED - READY", "green");
+        }
 
         document.querySelectorAll('.move-btn').forEach(btn => {
             btn.addEventListener('click', async (e) => {
-                const move = e.target.getAttribute('data-move');
-                await rotateFace(move, 150);
-                currentScrambleAlg += ` ${move}`;
-                btnSolve.disabled = false;
+                if (busy) return;
+                setBusy(true);
+                await applyMoves([e.currentTarget.getAttribute('data-move')], 150);
+                setStatus("MANUAL STATE - READY", "amber");
+                setBusy(false);
             });
         });
 
-        const availableMoves = ["U", "U'", "U2", "D", "D'", "D2", "F", "F'", "F2", "B", "B'", "B2", "L", "L'", "L2", "R", "R'", "R2"];
+        btnReset.addEventListener('click', resetCube);
+
         btnShuffle.addEventListener('click', async () => {
-            createCube();
-            let scramble = [];
-            let lastMove = "";
-            for(let i = 0; i < 20; i++) {
-                let nextMove;
-                do { nextMove = availableMoves[Math.floor(Math.random() * availableMoves.length)]; }
-                while (lastMove && nextMove[0] === lastMove[0]);
-                scramble.push(nextMove);
-                lastMove = nextMove;
+            const length = parseInt(document.getElementById("scramble-length").value, 10);
+            const scramble = [];
+            let lastFace = "";
+            while (scramble.length < length) {
+                const m = VALID_MOVES[Math.floor(Math.random() * VALID_MOVES.length)];
+                if (m[0] === lastFace) continue;
+                scramble.push(m);
+                lastFace = m[0];
             }
-            currentScrambleAlg = scramble.join(" ");
-            scrambleDisplay.innerText = currentScrambleAlg;
-            agentStatus.innerHTML = '<span class="status-dot"></span>SCRAMBLING VISUALS...';
-
-            await executeSequence(currentScrambleAlg, 60);
-
-            agentStatus.innerHTML = '<span class="status-dot"></span>SCRAMBLED - READY';
-            agentStatus.className = "text-sm font-mono text-[var(--amber)]";
-            btnSolve.disabled = false;
-            inferenceLog.innerHTML = '<div class="text-[var(--ink-dim)]">Waiting for inference...</div>';
+            resetCube();
+            setBusy(true);
+            setStatus("SCRAMBLING...", "amber");
+            await applyMoves(scramble, 60);
+            setStatus("SCRAMBLED - READY", "amber");
+            setBusy(false);
         });
 
-        document.getElementById('btn-load-custom').addEventListener('click', async () => {
-            const input = document.getElementById('custom-scramble').value;
-            if(!input) return;
-            createCube();
-            currentScrambleAlg = input;
-            scrambleDisplay.innerText = currentScrambleAlg;
-            await executeSequence(currentScrambleAlg, 80);
-            btnSolve.disabled = false;
-            inferenceLog.innerHTML = '<div class="text-[var(--ink-dim)]">Waiting for inference...</div>';
-            agentStatus.innerHTML = '<span class="status-dot"></span>CUSTOM SCRAMBLE - READY';
+        btnCustom.addEventListener('click', async () => {
+            let moves;
+            try {
+                moves = parseMoves(document.getElementById('custom-scramble').value);
+            } catch (err) {
+                setStatus(err.message.toUpperCase(), "magenta");
+                return;
+            }
+            if (!moves.length) return;
+            resetCube();
+            setBusy(true);
+            await applyMoves(moves, 80);
+            setStatus("CUSTOM SCRAMBLE - READY", "amber");
+            setBusy(false);
         });
 
         btnSolve.addEventListener('click', async () => {
-            btnSolve.disabled = true;
-            agentStatus.innerHTML = '<span class="status-dot"></span>INFERRING FROM MODEL...';
-            agentStatus.className = "text-sm font-mono text-[var(--cyan)]";
-            inferenceLog.innerHTML = '';
+            if (!history.length) return;
+            setBusy(true);
+            setStatus("AGENT SEARCHING...", "cyan");
+            clearLog("Running the learned cost-to-go network + weighted A* search...");
+            solveStats.innerText = "…";
 
             try {
-                const apiBase = (window.RUBIKS_API_BASE_URL || "").replace(/\/$/, "");
                 const response = await fetch(`${apiBase}/solve`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ scramble_alg: currentScrambleAlg })
+                    body: JSON.stringify({ scramble_alg: history.join(" ") })
                 });
-                if (!response.ok) throw new Error(`Solver API returned HTTP ${response.status}`);
-                const data = await response.json();
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.detail || `Solver API returned HTTP ${response.status}`);
 
-                if (data.status === "success") {
-                    agentStatus.innerHTML = '<span class="status-dot"></span>SOLVING CUBE...';
-                    agentStatus.className = "text-sm font-mono text-[var(--green)]";
-
-                    for (let i = 0; i < data.ml_metadata.length; i++) {
-                        const step = data.ml_metadata[i];
-                        const logEntry = document.createElement("div");
-                        const matchColor = step.predicted_move === step.ideal_move ? "text-[var(--green)]" : "text-[var(--amber)]";
-
-                        logEntry.innerHTML = `<span class="text-[var(--cyan)]">[Step ${step.step}]</span> ${step.state_tensor_hash}<br/>Predict: <strong class="${matchColor}">${step.predicted_move}</strong> (Conf: ${(step.confidence * 100).toFixed(1)}%) | Ideal: ${step.ideal_move}`;
-                        inferenceLog.appendChild(logEntry);
-                        inferenceLog.scrollTop = inferenceLog.scrollHeight;
-
-                        await rotateFace(step.ideal_move, 300);
-                    }
-                    agentStatus.innerHTML = '<span class="status-dot"></span>SOLVED';
+                const searched = `${data.nodes_generated.toLocaleString()} states, ${data.seconds}s`;
+                if (data.status !== "success") {
+                    solveStats.innerText = `Initial J(s) = ${data.initial_estimate}\nSearched ${searched}`;
+                    clearLog(data.message);
+                    setStatus("AGENT FAILED - TRY AGAIN OR RESET", "magenta");
+                    return;
                 }
+
+                const method = data.method === "greedy" ? "greedy policy (no search needed)" : "weighted A* search";
+                solveStats.innerText =
+                    `Solution: ${data.solution_length} moves via ${method}\n` +
+                    `Initial J(s) = ${data.initial_estimate} | searched ${searched}`;
+                setStatus("EXECUTING SOLUTION...", "green");
+                inferenceLog.innerHTML = '';
+
+                for (const step of data.steps) {
+                    const entry = document.createElement("div");
+                    entry.innerHTML =
+                        `<span class="text-[var(--cyan)]">[${String(step.step).padStart(2, "0")}]</span> ` +
+                        `<strong class="text-[var(--green)]">${step.move.padEnd(2, " ")}</strong> ` +
+                        `<span class="text-[var(--ink-dim)]">J: ${step.estimate_before.toFixed(2)} → ${step.estimate_after.toFixed(2)}</span>`;
+                    inferenceLog.appendChild(entry);
+                    inferenceLog.scrollTop = inferenceLog.scrollHeight;
+                    await rotateFace(step.move, 300);
+                }
+                history = [];
+                renderHistory();
+                setStatus("SOLVED BY AGENT", "green");
             } catch (err) {
                 console.error(err);
-                agentStatus.innerHTML = '<span class="status-dot"></span>ERROR INFERRING';
-                agentStatus.className = "text-sm font-mono text-[var(--magenta)]";
+                clearLog(`Error: ${err.message}`);
+                solveStats.innerText = "—";
+                setStatus("ERROR CONTACTING SOLVER", "magenta");
             } finally {
-                currentScrambleAlg = "";
+                setBusy(false);
             }
         });
+
+        renderHistory();
+        fetch(`${apiBase}/api/health`).then(r => r.json()).then(h => {
+            if (!h.model_loaded) setStatus("SERVER HAS NO TRAINED MODEL", "magenta");
+        }).catch(() => setStatus("SOLVER API UNREACHABLE", "magenta"));
     </script>
 </body>
 </html>

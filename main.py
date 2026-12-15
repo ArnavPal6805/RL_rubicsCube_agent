@@ -1,43 +1,121 @@
-from fastapi import FastAPI
+"""
+FastAPI server for the RL Rubik's cube agent.
+
+    uvicorn main:app --reload          # then open http://127.0.0.1:8000
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+
+import numpy as np
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
-from pydantic import BaseModel
-import uvicorn
+from pydantic import BaseModel, Field
 
-from ml_agent import load_trained_model, solve_cube_agent
+import cube
+from model import DEFAULT_WEIGHTS, evaluate, load_model
+from solver import bwas_solve, greedy_solve
 
-app = FastAPI(title="Rubiks ML Agent API")
+TIME_LIMIT = float(os.environ.get("SOLVER_TIME_LIMIT", "30"))
+MAX_NODES = int(os.environ.get("SOLVER_MAX_NODES", "1500000"))
+ALLOWED_ORIGINS = os.environ.get(
+    "ALLOWED_ORIGINS",
+    "https://arnavpal6805.github.io,http://127.0.0.1:8000,http://localhost:8000",
+).split(",")
 
+app = FastAPI(title="Rubik's Cube RL Agent API")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://arnavpal6805.github.io"],
-    allow_methods=["POST", "GET", "OPTIONS"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
 
-# Change this line in main.py:
-cfop_model = load_trained_model("rubiks_rl_weights.pth")
+if os.path.exists(DEFAULT_WEIGHTS):
+    MODEL, MODEL_META = load_model(DEFAULT_WEIGHTS)
+    print(f"Loaded cost-to-go network: {MODEL_META}")
+else:
+    MODEL, MODEL_META = None, {}
+    print(f"WARNING: {DEFAULT_WEIGHTS} not found. Run `python train.py` first.")
 
-class ScrambleState(BaseModel):
-    scramble_alg: str
+# Searches are CPU and memory heavy: run one at a time.
+SOLVE_LOCK = threading.Lock()
+
+
+class SolveRequest(BaseModel):
+    scramble_alg: str = Field("", description="Moves applied to a solved cube, e.g. \"R U2 F'\"")
+
+
+@app.get("/api/health")
+def health():
+    return {"model_loaded": MODEL is not None, "model": MODEL_META,
+            "time_limit_s": TIME_LIMIT, "max_nodes": MAX_NODES}
+
 
 @app.post("/solve")
-async def solve_endpoint(state: ScrambleState):
-    solution_steps = solve_cube_agent(state.scramble_alg, cfop_model)
-    move_sequence = [step["ideal_move"] for step in solution_steps]
-    
+def solve_endpoint(req: SolveRequest):
+    if MODEL is None:
+        raise HTTPException(503, "Model weights not found on the server. Run train.py.")
+    try:
+        scramble = cube.parse_moves(req.scramble_alg)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    state = cube.apply_moves(cube.solved(), scramble)
+    initial_estimate = float(evaluate(MODEL, state[None])[0])
+
+    with SOLVE_LOCK:
+        result = greedy_solve(MODEL, state)
+        if not result.solved:
+            fallback = bwas_solve(MODEL, state, time_limit=TIME_LIMIT, max_nodes=MAX_NODES)
+            fallback.seconds += result.seconds
+            result = fallback
+
+    if not result.solved:
+        return {
+            "status": "failed",
+            "message": f"The agent did not find a solution within {TIME_LIMIT:.0f}s "
+                       f"({result.nodes_generated:,} states searched).",
+            "initial_estimate": round(initial_estimate, 2),
+            "nodes_expanded": result.nodes_expanded,
+            "nodes_generated": result.nodes_generated,
+            "seconds": round(result.seconds, 2),
+            "sequence": [],
+            "steps": [],
+        }
+
+    # Sanity check: the solution must actually solve the cube.
+    assert cube.is_solved(cube.apply_moves(state, result.moves))
+
+    est = result.path_estimates
+    steps = [
+        {"step": i + 1, "move": m, "estimate_before": est[i], "estimate_after": est[i + 1]}
+        for i, m in enumerate(result.moves)
+    ]
     return {
         "status": "success",
-        "ml_metadata": solution_steps,
-        "sequence": move_sequence
+        "method": result.method,
+        "sequence": result.moves,
+        "steps": steps,
+        "initial_estimate": round(initial_estimate, 2),
+        "solution_length": len(result.moves),
+        "scramble_length": len(scramble),
+        "nodes_expanded": result.nodes_expanded,
+        "nodes_generated": result.nodes_generated,
+        "seconds": round(result.seconds, 2),
     }
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
 
-@app.get("/")
-async def serve_frontend():
-    return FileResponse("static/index.html")
+# Serve the frontend (index.html, config.js) from the site root. Mounted last so the
+# API routes above take precedence.
+app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True),
+          name="static")
+
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    import uvicorn
+
+    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=False)

@@ -1,5 +1,7 @@
-fastapi==0.103.1
-uvicorn==0.23.2
-torch==2.0.1
-pydantic==2.3.0
-kociemba==1.2.1
+# CPU-only PyTorch wheels (much smaller than the default CUDA build).
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.5.1
+numpy>=1.26,<3
+fastapi==0.115.6
+uvicorn==0.32.1
+pydantic==2.10.4
