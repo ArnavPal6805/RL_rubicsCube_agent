@@ -60,7 +60,7 @@ def greedy_solve(model, state: np.ndarray, max_steps: int = 60) -> SolveResult:
                        _path_estimates(model, state, moves) if solved else [])
 
 
-def bwas_solve(model, state: np.ndarray, weight: float = 0.6, batch_size: int = 1000,
+def bwas_solve(model, state: np.ndarray, weight: float = 0.2, batch_size: int = 2000,
                max_nodes: int = 2_000_000, time_limit: float = 30.0) -> SolveResult:
     """Batch weighted A* guided by the cost-to-go network."""
     t0 = time.time()

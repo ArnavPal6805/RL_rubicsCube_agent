@@ -17,7 +17,7 @@ The approach follows DeepCubeA
    widens each time the target network is refreshed.
 2. **Act with it.** `solver.py` first tries the greedy policy
    `pi(s) = argmin_a J(A(s, a))`. If that fails, it runs **batch weighted A\*** with
-   `f(n) = 0.6 * g(n) + J(n)`, guided by the same network. Every solution the API
+   `f(n) = 0.2 * g(n) + J(n)`, guided by the same network. Every solution the API
    returns is verified to solve the cube.
 
 The web UI shows the agent's estimate `J(s)` before and after every move, so you can
@@ -54,6 +54,24 @@ python evaluate.py --depths 10 15 20 25 --n 20
 
 Training runs on a CPU. More training produces a sharper `J(s)`, which means
 shorter solutions and less search.
+
+### Current results
+
+The shipped weights came from about 95 minutes of training on a laptop CPU: 9.7M
+states, with the curriculum reaching depth 22. Results from
+`python evaluate.py --n 10 --time-limit 30`:
+
+| scramble depth | greedy policy alone | agent (greedy + A\*) | avg solution length | avg time |
+| --- | --- | --- | --- | --- |
+| 8  | 50% | 100% | 8.0  | 1.7 s |
+| 10 | 20% | 100% | 10.1 | 4.0 s |
+| 15 | 0%  | 100% | 20.4 | 15 s |
+| 20 | 0%  | 100% | 23.7 | 17 s |
+| 25 | 0%  | 100% | 23.2 | 18 s |
+
+The greedy policy alone only handles short scrambles. The search is what makes
+the agent solve fully scrambled cubes. Longer training would sharpen `J(s)`,
+which would give shorter solutions and faster solves.
 
 ## API
 
