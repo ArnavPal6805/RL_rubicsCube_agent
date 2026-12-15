@@ -67,68 +67,85 @@ def bwas_solve(model, state: np.ndarray, weight: float = 0.6, batch_size: int = 
     if cube.is_solved(state):
         return SolveResult(True, [], method="bwas", path_estimates=[0.0])
 
-    # Node arrays (index = node id).
-    node_state = [state.copy()]
-    node_parent = [-1]
-    node_move = [-1]
-    node_g = [0]
-    best_g = {state.tobytes(): 0}
+    # Node storage in preallocated, growable numpy arrays (index = node id). This keeps
+    # memory to a few hundred bytes per node, which matters on small servers.
+    cap = 1 << 16
+    node_state = np.empty((cap, cube.NUM_STICKERS), dtype=np.uint8)
+    node_parent = np.empty(cap, dtype=np.int32)
+    node_move = np.empty(cap, dtype=np.int8)
+    node_g = np.empty(cap, dtype=np.int16)
+    node_state[0], node_parent[0], node_move[0], node_g[0] = state, -1, -1, 0
+    n_nodes = 1
+    index = {state.tobytes(): 0}  # state -> node id
 
     h0 = float(evaluate(model, state[None])[0])
-    heap = [(h0, 0, 0)]  # (f, tie-breaker, node id)
+    heap = [(h0, 0, 0, 0)]  # (f, tie-breaker, node id, g when pushed)
     counter = 1
     expanded = 0
     goal = -1
+    move_face = cube.MOVE_FACE
 
     while heap and goal < 0:
-        if time.time() - t0 > time_limit or len(node_state) > max_nodes:
+        if time.time() - t0 > time_limit or n_nodes > max_nodes:
             break
-        # Pop a batch of the best open nodes.
+        # Pop a batch of the best open nodes, skipping entries made stale by a shorter path.
         batch = []
         while heap and len(batch) < batch_size:
-            _, _, nid = heapq.heappop(heap)
-            if node_g[nid] == best_g[node_state[nid].tobytes()]:  # skip stale entries
+            _, _, nid, g = heapq.heappop(heap)
+            if g == node_g[nid]:
                 batch.append(nid)
         if not batch:
             break
         expanded += len(batch)
+        batch = np.array(batch)
 
-        parents = np.stack([node_state[i] for i in batch])
-        children = cube.expand(parents).reshape(-1, cube.NUM_STICKERS)
+        children = cube.expand(node_state[batch]).reshape(-1, cube.NUM_STICKERS)
+        parent_of = np.repeat(batch, cube.NUM_MOVES)
+        move_of = np.tile(np.arange(cube.NUM_MOVES), len(batch))
+        # Skip turning the same face twice in a row (always redundant).
+        prev = node_move[parent_of]
+        keep = (prev < 0) | (move_face[move_of] != move_face[np.maximum(prev, 0)])
+        children, parent_of, move_of = children[keep], parent_of[keep], move_of[keep]
+        child_g = node_g[parent_of] + 1
+        solved_mask = (children == cube.SOLVED_STATE).all(axis=1)
 
-        new_ids, new_states = [], []
-        for k, child in enumerate(children):
-            p = batch[k // cube.NUM_MOVES]
-            a = k % cube.NUM_MOVES
-            # Skip turning the same face twice in a row (always redundant).
-            if node_move[p] >= 0 and cube.MOVE_FACE[a] == cube.MOVE_FACE[node_move[p]]:
+        if n_nodes + len(children) > cap:
+            cap = max(cap * 2, n_nodes + len(children))
+            node_state = np.resize(node_state, (cap, cube.NUM_STICKERS))
+            node_parent = np.resize(node_parent, cap)
+            node_move = np.resize(node_move, cap)
+            node_g = np.resize(node_g, cap)
+
+        open_ids, open_rows = [], []
+        for k in range(len(children)):
+            key = children[k].tobytes()
+            g = int(child_g[k])
+            nid = index.get(key)
+            if nid is None:
+                nid = n_nodes
+                n_nodes += 1
+                index[key] = nid
+                node_state[nid] = children[k]
+            elif node_g[nid] <= g:
                 continue
-            g = node_g[p] + 1
-            key = child.tobytes()
-            if best_g.get(key, 1 << 30) <= g:
-                continue
-            best_g[key] = g
-            nid = len(node_state)
-            node_state.append(child)
-            node_parent.append(p)
-            node_move.append(a)
-            node_g.append(g)
-            if cube.is_solved(child):
+            node_parent[nid], node_move[nid], node_g[nid] = parent_of[k], move_of[k], g
+            if solved_mask[k]:
                 goal = nid
                 break
-            new_ids.append(nid)
-            new_states.append(child)
+            open_ids.append(nid)
+            open_rows.append(k)
 
-        if goal >= 0 or not new_ids:
+        if goal >= 0 or not open_ids:
             continue
-        h = evaluate(model, np.stack(new_states))
-        for nid, hv in zip(new_ids, h):
-            heapq.heappush(heap, (weight * node_g[nid] + float(hv), counter, nid))
+        h = evaluate(model, children[open_rows])
+        for nid, hv in zip(open_ids, h):
+            g = int(node_g[nid])
+            heapq.heappush(heap, (weight * g + float(hv), counter, nid, g))
             counter += 1
 
     seconds = time.time() - t0
     if goal < 0:
-        return SolveResult(False, [], expanded, len(node_state), seconds, "bwas")
+        return SolveResult(False, [], expanded, n_nodes, seconds, "bwas")
 
     moves = []
     n = goal
@@ -136,7 +153,7 @@ def bwas_solve(model, state: np.ndarray, weight: float = 0.6, batch_size: int = 
         moves.append(cube.MOVES[node_move[n]])
         n = node_parent[n]
     moves.reverse()
-    return SolveResult(True, moves, expanded, len(node_state), seconds, "bwas",
+    return SolveResult(True, moves, expanded, n_nodes, seconds, "bwas",
                        _path_estimates(model, state, moves))
 
 

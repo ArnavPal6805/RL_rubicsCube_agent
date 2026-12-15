@@ -2,3 +2,4 @@
 gymnasium>=0.29     # rubiks_env.py
 kociemba>=1.2       # independent cross-check in tests/test_cube.py
 pytest>=8
+httpx>=0.27         # FastAPI TestClient
