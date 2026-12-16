@@ -568,6 +568,8 @@
             solveStats.innerText = "…";
 
             try {
+                if (!(await waitForServer())) throw new Error("The solver server is not reachable right now.");
+                setStatus("AGENT SEARCHING...", "cyan");
                 const response = await fetch(`${apiBase}/solve`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -614,10 +616,38 @@
             }
         });
 
+        // A free hosting instance sleeps when idle and takes up to ~1 minute to wake,
+        // so poll the health endpoint for a while before declaring it unreachable.
+        let serverReady = null;
+        function waitForServer(maxWaitMs = 120000) {
+            if (serverReady) return serverReady;
+            const started = Date.now();
+            serverReady = (async () => {
+                while (Date.now() - started < maxWaitMs) {
+                    try {
+                        const r = await fetch(`${apiBase}/api/health`);
+                        if (r.ok) {
+                            const h = await r.json();
+                            if (!h.model_loaded) {
+                                setStatus("SERVER HAS NO TRAINED MODEL", "magenta");
+                                return false;
+                            }
+                            if (!busy && !history.length) setStatus("READY", "green");
+                            return true;
+                        }
+                    } catch (e) { /* server still waking up */ }
+                    if (!busy) setStatus(`WAKING SOLVER SERVER... ${Math.round((Date.now() - started) / 1000)}s`, "amber");
+                    await new Promise(res => setTimeout(res, 3000));
+                }
+                setStatus("SOLVER API UNREACHABLE", "magenta");
+                serverReady = null;  // allow a retry on the next solve
+                return false;
+            })();
+            return serverReady;
+        }
+
         renderHistory();
-        fetch(`${apiBase}/api/health`).then(r => r.json()).then(h => {
-            if (!h.model_loaded) setStatus("SERVER HAS NO TRAINED MODEL", "magenta");
-        }).catch(() => setStatus("SOLVER API UNREACHABLE", "magenta"));
+        waitForServer();
     </script>
 </body>
 </html>
