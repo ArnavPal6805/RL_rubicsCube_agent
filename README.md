@@ -77,17 +77,16 @@ shorter solutions and less search.
 
 ### Current results
 
-The shipped weights came from about 95 minutes of training on a laptop CPU: 9.7M
-states, with the curriculum reaching depth 22. Results from
-`python evaluate.py --n 10 --time-limit 30`:
+The shipped weights came from about 3.5 hours of training on a laptop CPU: 19.6M
+states, with the curriculum reaching depth 30. Results from
+`python evaluate.py --depths 10 15 20 25 --n 10 --time-limit 30`:
 
 | scramble depth | greedy policy alone | agent (greedy + A\*) | avg solution length | avg time |
 | --- | --- | --- | --- | --- |
-| 8  | 50% | 100% | 8.0  | 1.7 s |
-| 10 | 20% | 100% | 10.1 | 4.0 s |
-| 15 | 0%  | 100% | 20.4 | 15 s |
-| 20 | 0%  | 100% | 23.7 | 17 s |
-| 25 | 0%  | 100% | 23.2 | 18 s |
+| 10 | 10% | 100% | 10.7 | 5.2 s |
+| 15 | 0%  | 100% | 18.0 | 13 s |
+| 20 | 0%  | 100% | 22.6 | 17 s |
+| 25 | 0%  | 100% | 22.3 | 18 s |
 
 In the browser, on a laptop's integrated GPU (Intel Iris Xe), the same 20-move
 scramble took 7.8 s to solve with WebGPU and 15–18 s with WebGL.
