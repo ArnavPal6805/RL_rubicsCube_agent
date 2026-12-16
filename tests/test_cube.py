@@ -86,3 +86,34 @@ def test_env_step():
     inverse = cube.invert_moves(info["scramble"])[0]
     _, reward, terminated, truncated, _ = env.step(cube.MOVE_INDEX[inverse])
     assert terminated and not truncated and reward == 0.0
+
+
+def test_web_export_matches_pytorch(tmp_path):
+    """export_web.py folds BatchNorm correctly and writes a loadable model for solver.js."""
+    import json
+
+    import torch
+
+    from export_web import folded_layers, numpy_forward
+    from model import CostToGoNet
+
+    torch.manual_seed(0)
+    model = CostToGoNet(h1=64, h2=32, blocks=2)
+    # Give BatchNorm non-trivial running statistics, then switch to eval mode.
+    model.train()
+    with torch.no_grad():
+        for _ in range(5):
+            model(torch.from_numpy(cube.scramble_batch(256, 20, np.random.default_rng(1))[0]))
+    model.eval()
+    states = cube.scramble_batch(128, 20, np.random.default_rng(2))[0]
+    with torch.no_grad():
+        ref = model(torch.from_numpy(states)).numpy()
+    assert np.abs(numpy_forward(folded_layers(model), states) - ref).max() < 1e-4
+
+    static_model = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "model")
+    if os.path.exists(os.path.join(static_model, "manifest.json")):
+        manifest = json.load(open(os.path.join(static_model, "manifest.json")))
+        assert manifest["moves"] == cube.MOVES
+        assert np.array_equal(np.array(manifest["perms"]), cube.PERMS)
+        n_floats = sum(int(np.prod(t["shape"])) for t in manifest["tensors"])
+        assert os.path.getsize(os.path.join(static_model, "weights.bin")) == 4 * n_floats

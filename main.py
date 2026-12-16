@@ -1,7 +1,11 @@
 """
-FastAPI server for the RL Rubik's cube agent.
+Optional Python server for the RL Rubik's cube agent.
 
-    uvicorn main:app --reload          # then open http://127.0.0.1:8000
+The website itself needs no server: it runs the agent in the browser
+(static/solver.js). This server serves the same site locally and also exposes the
+agent as an HTTP API (POST /solve) for scripts and experiments.
+
+    uvicorn main:app          # then open http://127.0.0.1:8000
 """
 
 from __future__ import annotations
@@ -22,9 +26,7 @@ from solver import bwas_solve, greedy_solve
 TIME_LIMIT = float(os.environ.get("SOLVER_TIME_LIMIT", "30"))
 MAX_NODES = int(os.environ.get("SOLVER_MAX_NODES", "1500000"))
 ALLOWED_ORIGINS = os.environ.get(
-    "ALLOWED_ORIGINS",
-    "https://arnavpal6805.github.io,http://127.0.0.1:8000,http://localhost:8000",
-).split(",")
+    "ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000").split(",")
 
 app = FastAPI(title="Rubik's Cube RL Agent API")
 app.add_middleware(
@@ -109,7 +111,7 @@ def solve_endpoint(req: SolveRequest):
     }
 
 
-# Serve the frontend (index.html, config.js) from the site root. Mounted last so the
+# Serve the frontend (index.html, solver.js, model/) from the site root. Mounted last so the
 # API routes above take precedence.
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True),
           name="static")

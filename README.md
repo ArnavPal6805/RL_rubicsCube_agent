@@ -1,7 +1,13 @@
 # RL Rubik's Cube Agent
 
 A reinforcement-learning agent that learns to solve the 3x3x3 Rubik's cube **from
-scratch, with no human solutions**, plus a 3D web UI to watch it work.
+scratch, with no human solutions**, plus a 3D website to watch it work.
+
+**Live site: https://arnavpal6805.github.io/RL_rubicsCube_agent/**
+
+The website needs no server. The trained network and the search run **in your
+browser**: TensorFlow.js runs the network on the GPU (WebGPU, or WebGL as a
+fallback), so the site is hosted for free as static files on GitHub Pages.
 
 The approach follows DeepCubeA
 ([Agostinelli et al., *Nature Machine Intelligence* 2019](https://www.nature.com/articles/s42256-019-0070-z)):
@@ -17,8 +23,8 @@ The approach follows DeepCubeA
    widens each time the target network is refreshed.
 2. **Act with it.** `solver.py` first tries the greedy policy
    `pi(s) = argmin_a J(A(s, a))`. If that fails, it runs **batch weighted A\*** with
-   `f(n) = 0.2 * g(n) + J(n)`, guided by the same network. Every solution the API
-   returns is verified to solve the cube.
+   `f(n) = 0.2 * g(n) + J(n)`, guided by the same network. Every solution is
+   verified to solve the cube before it is shown.
 
 The web UI shows the agent's estimate `J(s)` before and after every move, so you can
 watch the predicted distance to solved drop to 0.
@@ -32,17 +38,29 @@ watch the predicted distance to solved drop to 0.
 | `train.py` | DAVI training loop (resumable checkpoints in `weights/`). |
 | `solver.py` | Greedy policy and batch weighted A\* search. |
 | `evaluate.py` | Solve rate, solution length and time by scramble depth. |
+| `export_web.py` | Exports the trained network for the browser (BatchNorm folded) to `static/model/`. |
+| `static/solver.js` | The in-browser agent: JavaScript port of `cube.py` and `solver.py`, network on TensorFlow.js. |
+| `static/index.html` | Three.js website. |
+| `main.py` | Optional: serves the site locally and offers the agent as an HTTP API. |
 | `rubiks_env.py` | Gymnasium environment (for experiments, not needed by the app). |
-| `main.py` | FastAPI server: `POST /solve`, `GET /api/health`, and the frontend. |
-| `static/` | Three.js frontend (also deployable to GitHub Pages). |
 
-## Run it
+## Run it locally
+
+The site is static, so any web server works:
+
+```bash
+cd static && python -m http.server 8000      # open http://127.0.0.1:8000
+```
+
+Development setup and tests:
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest tests            # simulator correctness checks
-uvicorn main:app                  # open http://127.0.0.1:8000
+python -m pytest tests
 ```
+
+Every push to `main` redeploys `static/` to GitHub Pages
+(`.github/workflows/pages.yml`).
 
 ## Train / evaluate
 
@@ -50,6 +68,7 @@ uvicorn main:app                  # open http://127.0.0.1:8000
 python train.py --minutes 120     # resumes from weights/cost_to_go.pt if present
 python train.py --minutes 120 --fresh
 python evaluate.py --depths 10 15 20 25 --n 20
+python export_web.py              # publish the new weights to the website
 ```
 
 Training runs on a CPU. More training produces a sharper `J(s)`, which means
@@ -69,12 +88,16 @@ states, with the curriculum reaching depth 22. Results from
 | 20 | 0%  | 100% | 23.7 | 17 s |
 | 25 | 0%  | 100% | 23.2 | 18 s |
 
+In the browser, on a laptop's integrated GPU (Intel Iris Xe), the same 20-move
+scramble took 7.8 s to solve with WebGPU and 15–18 s with WebGL.
+
 The greedy policy alone only handles short scrambles. The search is what makes
 the agent solve fully scrambled cubes. Longer training would sharpen `J(s)`,
 which would give shorter solutions and faster solves.
 
-## API
+## Optional Python API
 
+`uvicorn main:app` serves the site at http://127.0.0.1:8000 and also exposes
 `POST /solve` with `{"scramble_alg": "R U2 F' ..."}` (the moves applied to a solved
 cube) returns:
 

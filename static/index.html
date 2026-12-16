@@ -4,12 +4,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RL Rubik's Cube Agent</title>
-    <script src="./config.js"></script>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 3 3'><rect width='3' height='3' fill='%230a0406'/><rect x='.1' y='.1' width='.8' height='.8' fill='%23ff3347'/><rect x='1.1' y='.1' width='.8' height='.8' fill='%23fff'/><rect x='2.1' y='.1' width='.8' height='.8' fill='%23ffb020'/><rect x='.1' y='1.1' width='.8' height='.8' fill='%23009b48'/><rect x='1.1' y='1.1' width='.8' height='.8' fill='%23ff3347'/><rect x='2.1' y='1.1' width='.8' height='.8' fill='%230046ad'/><rect x='.1' y='2.1' width='.8' height='.8' fill='%23ffd500'/><rect x='1.1' y='2.1' width='.8' height='.8' fill='%23009b48'/><rect x='2.1' y='2.1' width='.8' height='.8' fill='%23fff'/></svg>">
     <script src="https://cdn.tailwindcss.com"></script>
 
     <!-- Reliable Three.js CDN -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.min.js"></script>
+
+    <!-- The agent runs in the browser: TensorFlow.js (WebGPU / WebGL) + our solver -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgpu@4.22.0/dist/tf-backend-webgpu.min.js"></script>
+    <script src="./solver.js"></script>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -467,7 +472,6 @@
         const inferenceLog = document.getElementById("inference-log");
         const scrambleDisplay = document.getElementById("scramble-display");
         const solveStats = document.getElementById("solve-stats");
-        const apiBase = (window.RUBIKS_API_BASE_URL || "").replace(/\/$/, "");
 
         const STATUS_COLORS = { green: "var(--green)", amber: "var(--amber)", cyan: "var(--cyan)", magenta: "var(--magenta)" };
         function setStatus(text, color = "green") {
@@ -560,45 +564,82 @@
             setBusy(false);
         });
 
+        // ------------------------------------------------------------------
+        // The agent runs entirely in the browser (static/solver.js): the learned
+        // cost-to-go network on the GPU via TensorFlow.js, plus weighted A* search.
+        // ------------------------------------------------------------------
+        let agent = null;
+        let agentError = null;
+
+        async function pickBackend() {
+            const candidates = [];
+            if (navigator.gpu && tf.findBackend("webgpu")) candidates.push("webgpu");
+            candidates.push("webgl", "cpu");
+            for (const name of candidates) {
+                try {
+                    if (await tf.setBackend(name)) {
+                        await tf.ready();
+                        // Smoke test: some drivers expose a backend that fails on first use.
+                        tf.tidy(() => tf.matMul(tf.ones([2, 2]), tf.ones([2, 2])).dataSync());
+                        return name;
+                    }
+                } catch (e) { console.warn(`TensorFlow.js backend ${name} unavailable`, e); }
+            }
+            throw new Error("No TensorFlow.js backend available");
+        }
+
+        const agentReady = (async () => {
+            setStatus("LOADING AGENT MODEL...", "amber");
+            try {
+                const backend = await pickBackend();
+                agent = await loadRubiksAgent("model/");
+                const slow = backend === "cpu" ? " (no GPU: full scrambles will be slow)" : "";
+                solveStats.innerText = `Model loaded: ${agent.meta.states_seen?.toLocaleString() ?? "?"} training states\nRunning on ${backend.toUpperCase()}${slow}`;
+                if (!busy) setStatus(history.length ? "SCRAMBLED - READY" : "READY", history.length ? "amber" : "green");
+            } catch (err) {
+                console.error(err);
+                agentError = err;
+                setStatus("FAILED TO LOAD AGENT", "magenta");
+                clearLog(`Could not load the model: ${err.message}`);
+            }
+        })();
+
         btnSolve.addEventListener('click', async () => {
             if (!history.length) return;
             setBusy(true);
-            setStatus("AGENT SEARCHING...", "cyan");
             clearLog("Running the learned cost-to-go network + weighted A* search...");
             solveStats.innerText = "…";
 
             try {
-                if (!(await waitForServer())) throw new Error("The solver server is not reachable right now.");
+                await agentReady;
+                if (!agent) throw agentError || new Error("Agent not loaded");
                 setStatus("AGENT SEARCHING...", "cyan");
-                const response = await fetch(`${apiBase}/solve`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ scramble_alg: history.join(" ") })
+                const result = await agent.solve(history, {
+                    timeLimit: 180,
+                    onProgress: p => setStatus(`AGENT SEARCHING... ${p.nodesGenerated.toLocaleString()} STATES, ${p.seconds.toFixed(0)}s`, "cyan"),
                 });
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(data.detail || `Solver API returned HTTP ${response.status}`);
 
-                const searched = `${data.nodes_generated.toLocaleString()} states, ${data.seconds}s`;
-                if (data.status !== "success") {
-                    solveStats.innerText = `Initial J(s) = ${data.initial_estimate}\nSearched ${searched}`;
-                    clearLog(data.message);
+                const searched = `${result.nodesGenerated.toLocaleString()} states, ${result.seconds.toFixed(1)}s on ${agent.backend().toUpperCase()}`;
+                if (!result.solved) {
+                    solveStats.innerText = `Initial J(s) = ${result.initialEstimate}\nSearched ${searched}`;
+                    clearLog("The agent did not find a solution within the search budget.");
                     setStatus("AGENT FAILED - TRY AGAIN OR RESET", "magenta");
                     return;
                 }
 
-                const method = data.method === "greedy" ? "greedy policy (no search needed)" : "weighted A* search";
+                const method = result.method === "greedy" ? "greedy policy (no search needed)" : "weighted A* search";
                 solveStats.innerText =
-                    `Solution: ${data.solution_length} moves via ${method}\n` +
-                    `Initial J(s) = ${data.initial_estimate} | searched ${searched}`;
+                    `Solution: ${result.moves.length} moves via ${method}\n` +
+                    `Initial J(s) = ${result.initialEstimate} | searched ${searched}`;
                 setStatus("EXECUTING SOLUTION...", "green");
                 inferenceLog.innerHTML = '';
 
-                for (const step of data.steps) {
+                for (const step of result.steps) {
                     const entry = document.createElement("div");
                     entry.innerHTML =
                         `<span class="text-[var(--cyan)]">[${String(step.step).padStart(2, "0")}]</span> ` +
                         `<strong class="text-[var(--green)]">${step.move.padEnd(2, " ")}</strong> ` +
-                        `<span class="text-[var(--ink-dim)]">J: ${step.estimate_before.toFixed(2)} → ${step.estimate_after.toFixed(2)}</span>`;
+                        `<span class="text-[var(--ink-dim)]">J: ${step.estimateBefore.toFixed(2)} → ${step.estimateAfter.toFixed(2)}</span>`;
                     inferenceLog.appendChild(entry);
                     inferenceLog.scrollTop = inferenceLog.scrollHeight;
                     await rotateFace(step.move, 300);
@@ -610,44 +651,13 @@
                 console.error(err);
                 clearLog(`Error: ${err.message}`);
                 solveStats.innerText = "—";
-                setStatus("ERROR CONTACTING SOLVER", "magenta");
+                setStatus("AGENT ERROR", "magenta");
             } finally {
                 setBusy(false);
             }
         });
 
-        // A free hosting instance sleeps when idle and takes up to ~1 minute to wake,
-        // so poll the health endpoint for a while before declaring it unreachable.
-        let serverReady = null;
-        function waitForServer(maxWaitMs = 120000) {
-            if (serverReady) return serverReady;
-            const started = Date.now();
-            serverReady = (async () => {
-                while (Date.now() - started < maxWaitMs) {
-                    try {
-                        const r = await fetch(`${apiBase}/api/health`);
-                        if (r.ok) {
-                            const h = await r.json();
-                            if (!h.model_loaded) {
-                                setStatus("SERVER HAS NO TRAINED MODEL", "magenta");
-                                return false;
-                            }
-                            if (!busy && !history.length) setStatus("READY", "green");
-                            return true;
-                        }
-                    } catch (e) { /* server still waking up */ }
-                    if (!busy) setStatus(`WAKING SOLVER SERVER... ${Math.round((Date.now() - started) / 1000)}s`, "amber");
-                    await new Promise(res => setTimeout(res, 3000));
-                }
-                setStatus("SOLVER API UNREACHABLE", "magenta");
-                serverReady = null;  // allow a retry on the next solve
-                return false;
-            })();
-            return serverReady;
-        }
-
         renderHistory();
-        waitForServer();
     </script>
 </body>
 </html>

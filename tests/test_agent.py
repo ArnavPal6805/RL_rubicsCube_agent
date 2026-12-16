@@ -40,7 +40,8 @@ def test_api_solve():
     client = TestClient(main.app)
     assert client.get("/api/health").json()["model_loaded"]
     assert client.get("/").status_code == 200
-    assert client.get("/config.js").status_code == 200
+    assert client.get("/solver.js").status_code == 200
+    assert client.get("/model/manifest.json").status_code == 200
     assert client.post("/solve", json={"scramble_alg": "R X"}).status_code == 400
 
     data = client.post("/solve", json={"scramble_alg": "R U F' L2"}).json()
