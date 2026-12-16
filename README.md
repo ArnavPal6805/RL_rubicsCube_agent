@@ -43,6 +43,7 @@ watch the predicted distance to solved drop to 0.
 | `static/index.html` | Three.js website. |
 | `main.py` | Optional: serves the site locally and offers the agent as an HTTP API. |
 | `rubiks_env.py` | Gymnasium environment (for experiments, not needed by the app). |
+| `archive/dataset/` | Legacy dataset of human (CFOP) solves from an earlier supervised approach. Not used: the agent learns without human solutions. |
 
 ## Run it locally
 
