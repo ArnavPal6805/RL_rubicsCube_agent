@@ -88,8 +88,10 @@ states, with the curriculum reaching depth 30. Results from
 | 20 | 0%  | 100% | 22.6 | 17 s |
 | 25 | 0%  | 100% | 22.3 | 18 s |
 
-In the browser, on a laptop's integrated GPU (Intel Iris Xe), the same 20-move
-scramble took 7.8 s to solve with WebGPU and 15–18 s with WebGL.
+In the browser, on a laptop's integrated GPU (Intel Iris Xe) with WebGL, the live
+site solved the 20-move scramble `R U2 F' L D2 B R' U F2 L' D B2 R2 U' F L2 D' B' R F'`
+in 22 moves after 8.8 s of search (260k states evaluated). WebGPU, where the
+browser supports it, evaluates states about 1.6x faster than WebGL.
 
 The greedy policy alone only handles short scrambles. The search is what makes
 the agent solve fully scrambled cubes. Longer training would sharpen `J(s)`,
